@@ -21,6 +21,13 @@ Code snippets
   - failed attempt at [latitude.so] setup
 
 ## K8s
+- [agent sandboxes on eks](k8s-agent-sandbox)
+  - run sandboxes for ai agents as firecracker microvms using opensandbox
+  - provision infrastructure using terragrunt & terraform
+    - network - vpc, subnets & nat
+    - eks auto mode cluster + node group w nested virtualization for firecracker
+  - use argo cd (eks capability) to deploy opensandbox, rustfs & cluster autoscaler from this repo
+  - chat agent on cloudflare agents sdk to create & use sandboxes
 - [rancher + multi region eks cluster](k8s-rancher)
   - provision infrastructure using terraform
     - network - vpc & subnets (public, private w NAT)
