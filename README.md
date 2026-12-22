@@ -10,7 +10,7 @@ Code snippets
   - pgrx extension based background worker to delete rows from a table based on a retention policy defined in a config table
 
 ## LLMs
-- [vllm-openwebui](ml/llm-serving/)
+- [vllm-openwebui](llm-serving/)
   - terraform provision ec2 spot g6.xlarge instance
   - use docker compose to setup vllm inference server for gemma-3-1b-it (huggingface)
   - use openwebui to access the inference server

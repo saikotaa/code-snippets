@@ -35,7 +35,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | sudo bash
 
 # install env on the server
 mkdir workspace && cd workspace && git clone https://github.com/jessepinkman9900/code-snippets.git
-cd code-snippets/ml/llm-serving && just init email='<email for github>'
+cd code-snippets/llm-serving && just init email='<email for github>'
 source ~/.bashrc
 ```
 
