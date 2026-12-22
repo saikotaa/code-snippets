@@ -1,0 +1,134 @@
+# Warm pool for Fast Sandbox: one fastlet pod, kept running, in which
+# sandboxes start as Firecracker microVMs. A fastlet is a host for sandboxes,
+# not a sandbox: this one holds up to 5.
+#
+#   sandbox  2 vCPU, 4 Gi   sandboxResources below
+#   fastlet  1 pod, up to 5 sandboxes
+#   node     m8i.8xlarge, 32 vCPU, 128 Gi, nested virtualization   infra/modules/kvm-nodes
+#
+# Sizes: OpenSandbox gives a fastlet the requests of its 5 sandboxes
+# (10.25 vCPU, about 20 Gi), so two fastlets fit one node and a third one
+# does not.
+#
+# Scaling, in two levels:
+#   fastlets  this pool keeps poolMin running and goes up to poolMax
+#   nodes     a fastlet that does not fit stays Pending; Cluster Autoscaler
+#             (argocd/apps/cluster-autoscaler.yaml) then adds a node, in 2 to
+#             3 minutes, and removes a node that is empty for 10 minutes
+# The node group allows 5 nodes at most (max_size in the cluster's Terragrunt
+# stack), which hold 10 fastlets: 50 sandboxes. poolMax above that only leaves
+# fastlets Pending.
+#
+# The pool does not name an image. A sandbox is created from a template
+# (templateId), which is built through OpenSandbox's API.
+apiVersion: sandbox.fast.io/v1alpha2
+kind: SandboxPool
+metadata:
+  name: python
+  namespace: opensandbox-dataplane
+spec:
+  runtime: firecracker
+  capacity:
+    poolMin: 1
+    poolMax: 10
+    bufferMin: 0
+    bufferMax: 0
+  maxSandboxesPerPod: 5
+  sandboxResources:
+    cpu: "2"
+    memory: 4Gi
+    pids: 4096
+  # OpenSandbox's egress control. The server binds every sandbox it creates
+  # to a handler called `egress` and refuses to create one in a pool that
+  # does not declare it. The process is the `egress` container below; the
+  # fastlet tells it about each sandbox on 127.0.0.1:18080.
+  infraComponents:
+    - name: egress
+      delivery: host-process
+      process:
+        command: ["/bin/egress"]
+        healthCheck:
+          tcpConnect: {}
+          timeoutSeconds: 10
+      endpoint:
+        protocol: HTTP
+        port: 18080
+  actionHandlers:
+    - name: egress
+      targetHTTPPort: 18080
+      hooks: [sandbox.runtime-ready, sandbox.data-plane-ready]
+  fastletTemplate:
+    spec:
+      # The label and taint of the KVM node group (infra/modules/kvm-nodes).
+      nodeSelector:
+        opensandbox.io/node-pool: fast-sandbox
+      tolerations:
+        - key: opensandbox.io/runtime
+          operator: Equal
+          value: firecracker
+          effect: NoSchedule
+      containers:
+        - name: fastlet
+          image: opensandbox/fsb-fastlet:release-1.2.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: FAST_SANDBOX_RUNTIME_AGENT_SOCKET
+              value: /run/fast-sandbox/firecracker/runtime.sock
+            # Guest memory is staged here while a checkpoint is taken.
+            - name: FAST_SANDBOX_SNAPSHOT_SPILL_DIR
+              value: /spill
+          volumeMounts:
+            - name: agent-socket
+              mountPath: /run/fast-sandbox/firecracker
+            - name: snapshot-spill
+              mountPath: /spill
+        # Applies each sandbox's network policy: DNS answers and nftables
+        # rules in the fastlet pod's network namespace. Without a policy on a
+        # sandbox it lets traffic through.
+        - name: egress
+          image: opensandbox/egress:release-1.2.0
+          imagePullPolicy: IfNotPresent
+          env:
+            # The profile that serves the fastlet's actions; the default
+            # profile reads a policy file and has no such endpoint.
+            - name: OPENSANDBOX_EGRESS_PROFILE
+              value: fast-sandbox
+            - name: OPENSANDBOX_EGRESS_MODE
+              value: dns+nft
+            - name: OPENSANDBOX_EGRESS_POLICY_DIR
+              value: /var/lib/opensandbox-egress/policy
+            - name: OPENSANDBOX_EGRESS_VAULT_DIR
+              value: /var/lib/opensandbox-egress/vault
+          volumeMounts:
+            - name: egress-policy
+              mountPath: /var/lib/opensandbox-egress/policy
+            - name: egress-vault
+              mountPath: /var/lib/opensandbox-egress
+            # Not in `volumes` below: the pool controller adds this volume.
+            - name: firecracker-state
+              mountPath: /var/lib/fast-sandbox/firecracker
+          securityContext:
+            capabilities:
+              add: [NET_ADMIN, NET_RAW]
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+      volumes:
+        - name: egress-policy
+          emptyDir:
+            sizeLimit: 16Mi
+        # Credentials the egress holds for a sandbox: in memory, never on the
+        # node's disk.
+        - name: egress-vault
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+        - name: agent-socket
+          hostPath:
+            path: /run/fast-sandbox/firecracker
+            type: DirectoryOrCreate
+        - name: snapshot-spill
+          emptyDir:
+            medium: Memory
+            # At least one sandbox's memory.
+            sizeLimit: 8Gi

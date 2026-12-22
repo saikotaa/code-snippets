@@ -1,0 +1,22 @@
+# App of apps: Argo CD reads every Application in argocd/apps from Git.
+# Applied once per cluster by `mise run argocd:bootstrap <cluster>` (ADR 11).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # Public repository, so no credentials. For a private one use the
+    # CodeConnections URL (see argocd/README.md).
+    repoURL: https://github.com/saikotaa/code-snippets.git
+    targetRevision: main
+    path: k8s-agent-sandbox/argocd/apps
+  destination:
+    name: local
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

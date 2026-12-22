@@ -1,0 +1,23 @@
+# Warm capacity for Fast Sandbox: the pools sandboxes start in.
+# Templates are not here. They are created through OpenSandbox's API, which
+# builds the golden image: mise run opensandbox:template <cluster>
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opensandbox-pools
+  namespace: argocd
+  annotations:
+    # After OpenSandbox (wave 2), which installs the SandboxPool CRD.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/saikotaa/code-snippets.git
+    targetRevision: main
+    path: k8s-agent-sandbox/manifests/opensandbox-pools
+  destination:
+    name: local
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true

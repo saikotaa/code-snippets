@@ -1,0 +1,8 @@
+.terraform/
+.terragrunt-cache/
+.terragrunt-stack/
+*.tfstate*
+.env
+.terraform.lock.hcl
+mise.local.toml
+.cache/
