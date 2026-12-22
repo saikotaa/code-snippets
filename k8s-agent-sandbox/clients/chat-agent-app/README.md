@@ -114,11 +114,12 @@ The page also has **Stop** (ends the running answer) and **Clear history**
 (starts a new context; sandboxes are not touched). A message sent while the
 agent works is queued and answered next.
 
-## Test without the chat
+## Automated test
 
-Runs the same SDK calls in order and prints the time of each: create, exec,
-Docker, port, pause, resume, snapshot, restore, delete. Needs the
-port-forwards and `.dev.vars`.
+Sends chat messages to the running agent, as the page does, and prints the
+time of each tool call: create, exec, Docker, port, pause, resume, snapshot,
+restore, delete. Needs `npm run dev`, the port-forwards and `.dev.vars`. The
+Docker part needs a template named `docker`.
 
 ```bash
 npm run e2e
@@ -154,7 +155,7 @@ the approval prompts: an approval can be answered from either tab.
 | `src/placement.ts` | Finds the pod and node of a sandbox |
 | `src/view.ts` | What the agent sends to the page |
 | `src/client.tsx`, `src/sandbox-pane.tsx`, `src/terminal-view.tsx` | The page: chat, sandbox table and details, terminal |
-| `scripts/e2e.mjs` | The test without the chat |
+| `scripts/e2e.mjs` | The automated test |
 | `wrangler.jsonc` | Worker configuration: Workers AI, the Durable Object, settings |
 | `worker-configuration.d.ts` | Types for the Worker's settings. Generated on `npm run dev` and `npm run typecheck`; not in Git |
 
