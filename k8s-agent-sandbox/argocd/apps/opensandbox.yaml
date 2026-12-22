@@ -1,0 +1,47 @@
+# OpenSandbox (https://github.com/opensandbox-group/OpenSandbox) with the
+# Fast Sandbox runtime: sandboxes as Firecracker microVMs, with pause and
+# resume that keep memory. It runs next to ATE and AX; nothing is shared.
+#
+# OpenSandbox does not publish its charts. Argo CD renders the umbrella chart
+# from the project's own repository at a release tag. To upgrade, change
+# targetRevision here and the image tags follow the chart.
+#
+# Not in Git, created by `mise run opensandbox:bootstrap <cluster>`:
+# the API key, the signing keys and the store credentials.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opensandbox
+  namespace: argocd
+  annotations:
+    # After the node pool (wave 0) and the object store (wave 1).
+    argocd.argoproj.io/sync-wave: "2"
+    # The CRDs are large and the API server adds defaults: compare and apply
+    # on the server side.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/opensandbox-group/OpenSandbox.git
+      targetRevision: release-1.2.0
+      path: manifests/charts/opensandbox
+      helm:
+        releaseName: opensandbox
+        valueFiles:
+          - $values/k8s-agent-sandbox/manifests/opensandbox/values.yaml
+    - repoURL: https://github.com/saikotaa/code-snippets.git
+      targetRevision: main
+      ref: values
+      # The node agent, rendered from the same chart with one change
+      # (scripts/opensandbox-install.sh render).
+      path: k8s-agent-sandbox/manifests/opensandbox/resources
+  destination:
+    name: local
+    namespace: opensandbox-system
+  syncPolicy:
+    # Prune stays off: the CRDs own every sandbox, pool and template.
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

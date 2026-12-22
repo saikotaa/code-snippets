@@ -1,0 +1,38 @@
+# Values for the Cluster Autoscaler Helm chart (argocd/apps/cluster-autoscaler.yaml).
+
+cloudProvider: aws
+awsRegion: sa-east-1
+
+# Finds the node groups by the tags EKS puts on a managed node group's Auto
+# Scaling group: k8s.io/cluster-autoscaler/enabled and .../<cluster name>.
+# Auto Mode nodes are in no such group, so they are left to Karpenter.
+autoDiscovery:
+  clusterName: eks-sandbox-dev-001
+
+# The names infra/modules/kvm-nodes binds the AWS role to.
+fullnameOverride: cluster-autoscaler
+rbac:
+  serviceAccount:
+    create: true
+    name: cluster-autoscaler
+
+extraArgs:
+  # A node goes when it has been unneeded for this long, and not sooner than
+  # this after a node was added. A new node takes 2 to 3 minutes to be ready,
+  # so short values would trade nodes back and forth.
+  scale-down-unneeded-time: 10m
+  scale-down-delay-after-add: 10m
+  # Fastlet pods use emptyDir volumes. By default a node with such a pod is
+  # never removed.
+  skip-nodes-with-local-storage: "false"
+  # CoreDNS for the KVM nodes runs in kube-system on those nodes. By default
+  # a node with a kube-system pod is never removed; its PodDisruptionBudget
+  # still keeps one CoreDNS pod up.
+  skip-nodes-with-system-pods: "false"
+
+resources:
+  requests: { cpu: 100m, memory: 300Mi }
+  limits: { memory: 600Mi }
+
+# It runs on an Auto Mode node (it has no toleration for the KVM nodes), so
+# it does not depend on the nodes it scales.

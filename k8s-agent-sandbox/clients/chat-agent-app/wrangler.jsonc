@@ -1,0 +1,39 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "chat-agent-app",
+	"main": "src/server.ts",
+	"compatibility_date": "2026-11-11",
+	"compatibility_flags": ["nodejs_compat"],
+	// Workers AI. It always runs on Cloudflare, also in local dev, so
+	// `wrangler login` is needed once.
+	"ai": { "binding": "AI" },
+	"vars": {
+		// OpenSandbox's API. Locally: mise run opensandbox:forward <cluster>
+		// The API key (OPEN_SANDBOX_API_KEY) and the template ids
+		// (OPEN_SANDBOX_TEMPLATES, "python=tpl-…,docker=tpl-…") are not here:
+		// they go in .dev.vars, which is not in Git.
+		"OPEN_SANDBOX_DOMAIN": "127.0.0.1:18090",
+		// A read-only `kubectl proxy`, for the pod and node of a sandbox. Started
+		// by: mise run opensandbox:forward <cluster>
+		"KUBE_API_URL": "http://127.0.0.1:18093",
+		// The port this app is served on, for the browser links to sandbox ports.
+		"APP_PORT": "5173",
+		"MODEL": "@cf/zai-org/glm-5.3-flash"
+	},
+	"assets": {
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		// Every request goes to the Worker first: it serves sandbox ports on
+		// <sandbox>-<port>.localhost (src/sandbox-proxy.ts), and passes the
+		// rest on to the page's files.
+		"run_worker_first": true
+	},
+	"durable_objects": {
+		"bindings": [{ "name": "SandboxAgent", "class_name": "SandboxAgent" }]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["ChatAgent"] },
+		// v2: the agent moved to the Pi harness, as a new class with new storage.
+		{ "tag": "v2", "deleted_classes": ["ChatAgent"], "new_sqlite_classes": ["SandboxAgent"] }
+	]
+}

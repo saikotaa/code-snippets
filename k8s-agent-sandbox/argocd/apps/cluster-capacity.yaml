@@ -1,0 +1,26 @@
+# What the cluster offers to workloads: node pools (compute) and the default
+# storage class (disk). EKS Auto Mode manages nodes but leaves these objects
+# to us (ADR 9). Files are in manifests/cluster-capacity.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-capacity
+  namespace: argocd
+  annotations:
+    # First: later applications need the storage class and the node pools.
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/saikotaa/code-snippets.git
+    targetRevision: main
+    path: k8s-agent-sandbox/manifests/cluster-capacity
+  destination:
+    name: local
+  syncPolicy:
+    # Prune stays off: deleting a node pool drains its nodes and evicts every
+    # sandbox on them, so that must be a deliberate act, not the side effect
+    # of a removed or renamed file.
+    automated:
+      prune: false
+      selfHeal: true

@@ -1,0 +1,136 @@
+# Values for OpenSandbox's umbrella chart (argocd/apps/opensandbox.yaml).
+# Each top-level key is one sub-chart.
+#
+# Two namespaces, made by the base chart:
+#   opensandbox-system     control plane: server, controllers, gateway
+#   opensandbox-dataplane  pools, templates, sandboxes and their pods
+
+# Images: the charts default to a registry in China for some components.
+# Every image is also on Docker Hub; use that.
+
+opensandbox-controller:
+  controller:
+    image:
+      repository: opensandbox/controller
+    snapshot:
+      imageCommitterImage: opensandbox/image-committer:release-1.2.0
+
+opensandbox-server:
+  server:
+    image:
+      repository: opensandbox/server
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1", memory: 2Gi }
+    env:
+      # Every API call needs this key in the header OPEN-SANDBOX-API-KEY.
+      - name: OPENSANDBOX_SERVER_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: opensandbox-api-key
+            key: api-key
+    # The server hands out sandbox addresses that go through the gateway.
+    gateway:
+      enabled: true
+      # Where a client reaches the gateway. There is no address outside the
+      # cluster yet: clients use `mise run opensandbox:forward`, which serves
+      # the gateway on this local port.
+      host: 127.0.0.1:18091
+      gatewayRouteMode: header
+      secureAccess:
+        # Keys `keys` and `active-key`. The gateway reads the same Secret.
+        existingSecret: opensandbox-secure-access
+  configToml: |
+    [server]
+    host = "0.0.0.0"
+    port = 80
+    api_key = ""
+
+    [log]
+    level = "INFO"
+
+    [runtime]
+    type = "kubernetes"
+    execd_image = "opensandbox/execd:release-1.2.0"
+
+    [kubernetes]
+    # Fast Sandbox: a create request with a templateId goes to FastPath and
+    # starts a Firecracker microVM in a warm pool.
+    namespace = "opensandbox-dataplane"
+    fastpath_endpoint = "fast-sandbox-fastpath.opensandbox-system.svc:9090"
+    fastpath_resource_pool = "python"
+    fastpath_wait_ready_seconds = 30.0
+    # Store credentials for template builds (bootstrap makes this Secret).
+    template_s3_publish_secret = "sandbox-oss-credentials"
+
+    [egress]
+    image = "opensandbox/egress:release-1.2.0"
+    mode = "dns+nft"
+
+ingress-gateway:
+  enabled: true
+  gateway:
+    image:
+      repository: opensandbox/ingress
+    replicaCount: 1
+    providerType: fast-sandbox
+    dataplaneNamespace: opensandbox-system
+    fastpathEndpoint: fast-sandbox-fastpath.opensandbox-system.svc:9090
+    secureAccess:
+      existingSecret: opensandbox-secure-access
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: "1", memory: 1Gi }
+
+fast-sandbox:
+  enabled: true
+  # Golden images, checkpoints and snapshots go to RustFS (argocd/apps/rustfs.yaml).
+  artifactStore:
+    store: s3://sandbox-images/publish
+    endpoint: http://rustfs-svc.rustfs.svc:9000
+  # Ed25519 keys for route signing. The chart's default is a published
+  # development key; ours come from a Secret (keys private-key, public-key).
+  routeKeys:
+    create: false
+    existingSecret: fast-sandbox-route-keys
+  controller:
+    # Template builds boot the image in a microVM to take the golden
+    # snapshot, so the builder pod must run on a KVM node.
+    sandboxtemplateBuilderPodSpec: |
+      tolerations:
+        - key: opensandbox.io/runtime
+          operator: Equal
+          value: firecracker
+          effect: NoSchedule
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: opensandbox.io/node-pool
+                    operator: In
+                    values: ["fast-sandbox"]
+  runtime:
+    # Off in the chart, on in the cluster. The chart's node agent mounts the
+    # host's /etc/hostname, which Bottlerocket does not have. The KVM nodes
+    # now run Amazon Linux 2023, which has it; the change is kept so that the
+    # agent does not depend on the node's system. The agent is
+    # delivered from manifests/opensandbox/resources/firecracker-runtime.yaml,
+    # which `scripts/opensandbox-install.sh render` writes from this chart
+    # and these values, with that one mount changed.
+    enabled: false
+    # The node agent: only on the KVM nodes (infra/modules/kvm-nodes).
+    nodeSelector:
+      opensandbox.io/node-pool: fast-sandbox
+    tolerations:
+      - key: opensandbox.io/runtime
+        operator: Equal
+        value: firecracker
+        effect: NoSchedule
+    # Requests keep the agent from being evicted first under pressure: it
+    # serves every sandbox on the node.
+    resources:
+      agent:
+        requests: { cpu: 500m, memory: 1Gi }
+      janitor:
+        requests: { cpu: 50m, memory: 64Mi }

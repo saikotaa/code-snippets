@@ -1,0 +1,45 @@
+# Makes the bucket Fast Sandbox publishes to. RustFS starts empty and the
+# chart does not create buckets. Runs after each sync; an existing bucket is
+# left as it is.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-sandbox-images-bucket
+  namespace: rustfs
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-bucket
+          image: public.ecr.aws/aws-cli/aws-cli:2.31.20
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: { name: rustfs-credentials, key: RUSTFS_ACCESS_KEY }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: rustfs-credentials, key: RUSTFS_SECRET_KEY }
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            - name: AWS_ENDPOINT_URL
+              value: http://rustfs-svc.rustfs.svc:9000
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              if aws s3api head-bucket --bucket sandbox-images 2>/dev/null; then
+                echo "bucket sandbox-images exists"
+              else
+                aws s3api create-bucket --bucket sandbox-images
+                echo "bucket sandbox-images created"
+              fi
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }

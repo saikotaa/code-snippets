@@ -1,0 +1,25 @@
+# Values for the RustFS Helm chart (argocd/apps/rustfs.yaml).
+
+# One server with one volume. The chart's default is a 4-node distributed
+# set-up.
+mode:
+  standalone:
+    enabled: true
+  distributed:
+    enabled: false
+
+# Keys RUSTFS_ACCESS_KEY and RUSTFS_SECRET_KEY. Created by
+# scripts/opensandbox-install.sh bootstrap, never in Git.
+secret:
+  existingSecret: rustfs-credentials
+
+storageclass:
+  name: auto-ebs-gp3
+  # Golden images and memory checkpoints: a few Gi per template and per
+  # paused sandbox.
+  dataStorageSize: 100Gi
+  logStorageSize: 1Gi
+
+# Reached inside the cluster only, at http://rustfs-svc.rustfs.svc:9000.
+ingress:
+  enabled: false
