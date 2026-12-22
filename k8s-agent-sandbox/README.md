@@ -16,12 +16,12 @@ Decisions are recorded in [docs/adr](docs/adr/README.md).
 
 | Part | State |
 |---|---|
-| Landing zone (`dev-sae1`) | Not applied. The deployments hold placeholders: see [Setup](#setup) |
-| EKS cluster `eks-sandbox-dev-001`, Kubernetes 1.37, Auto Mode | Not applied |
-| KVM node group (`m8i.8xlarge`, Amazon Linux 2023, 1 to 5 nodes) | Not applied |
-| Argo CD (EKS Capability) | Not applied; apps `platform`, `cluster-capacity`, `rustfs`, `opensandbox`, `opensandbox-pools`, `cluster-autoscaler` |
-| OpenSandbox `release-1.2.0` with Fast Sandbox | Not installed. In the original deployment create, exec, Docker, port, pause, resume, snapshot and restore were tested |
-| Chat agent (`clients/chat-agent-app`) | Needs the cluster above |
+| Landing zone (`dev-sae1`) | Bring-up tested on 2026-12-21 |
+| EKS cluster `eks-sandbox-dev-001`, Kubernetes 1.37, Auto Mode | Bring-up tested on 2026-12-21 |
+| KVM node group (`m8i.8xlarge`, Amazon Linux 2023, 1 to 5 nodes) | Bring-up tested on 2026-12-21 |
+| Argo CD (EKS Capability) | All six apps `Synced` and `Healthy`: `platform`, `cluster-capacity`, `rustfs`, `opensandbox`, `opensandbox-pools`, `cluster-autoscaler` |
+| OpenSandbox `release-1.2.0` with Fast Sandbox | Pods and warm pool run. Template build and sandboxes not yet tested from this copy; tested in the original deployment |
+| Chat agent (`clients/chat-agent-app`) | Not yet tested from this copy |
 | Agent Substrate (ATE) and AX | **Removed from the cluster.** Replaced by OpenSandbox. See [Leftovers](#leftovers). |
 | Rancher | **Removed.** Never deployed ([ADR 17](docs/adr/0017-remove-rancher.md)). |
 
@@ -196,10 +196,43 @@ then change `cluster_id` and `cidr`.
 
 Run every command in this folder (`k8s-agent-sandbox/`).
 
+> **Cost.** A cluster always runs one `m8i.8xlarge`, the EKS control plane, a
+> NAT gateway and Argo CD. [Tear it down](#tear-down) when you stop.
+
 ### Setup
 
 ```bash
 mise trust && mise install
+```
+
+You need:
+
+- An AWS account on the paid plan, and admin access to it.
+- An EC2 quota of at least 64 vCPUs for On-Demand Standard instances. New
+  accounts often have 5, and an increase can take days.
+- An IAM Identity Center instance with one group. Argo CD has no other login.
+- For the chat agent: a Cloudflare account. The model runs on Workers AI.
+
+Check the account first. Everything below is created in the one this prints:
+
+```bash
+export AWS_PROFILE=eks-agent-sandbox AWS_REGION=sa-east-1
+aws sts get-caller-identity
+```
+
+```bash
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query Quota.Value
+```
+
+If `aws sso-admin list-instances` finds no Identity Center instance, create one
+and a group for the Argo CD admins:
+
+```bash
+aws sso-admin create-instance --name agent-sandbox
+```
+
+```bash
+aws identitystore create-group --identity-store-id <IdentityStoreId> --display-name argocd-admins
 ```
 
 Replace the placeholders before the first plan:
@@ -207,8 +240,20 @@ Replace the placeholders before the first plan:
 | File | Value |
 |---|---|
 | `infra/landing-zone/deployments/dev-sae1/terragrunt.stack.hcl` | `account_id`; the CIDR if `10.60.0.0/16` is in use |
-| `infra/cluster/deployments/dev-sae1-001/terragrunt.stack.hcl` | `account_id`, `admin_role_arns`, `idc_instance_arn`, `idc_region`, `admin_group_ids`, `editor_group_ids` |
+| `infra/cluster/deployments/dev-sae1-001/terragrunt.stack.hcl` | The values in the next table |
 | `argocd/` (`repoURL`, `targetRevision`, `path`) | Only for another repository, branch or folder |
+
+| Cluster value | Where it comes from |
+|---|---|
+| `account_id` | `aws sts get-caller-identity` |
+| `admin_role_arns` | The ARN of the role or user you sign in with. A wrong one locks you out of the cluster. For SSO, take the full ARN from `aws iam list-roles --query "Roles[?contains(RoleName,'AWSReservedSSO')].Arn"`, not the `assumed-role` ARN |
+| `idc_instance_arn`, `idc_region` | `aws sso-admin list-instances`, and the Region you ran it in |
+| `admin_group_ids`, `editor_group_ids` | `aws identitystore list-groups`. Use `[]` for a role with no group |
+| `public_access_cidrs` | Your IP address as `x.x.x.x/32`. If it changes, `kubectl` stops working: update it and apply again |
+
+**Do not commit these values, or the landing zone's `outputs/` folder, to a
+public repository.** Argo CD does not read them: it needs only `argocd/` and
+`manifests/`, on `main`.
 
 The provider is locked to `account_id` and refuses any other account.
 
@@ -246,22 +291,27 @@ Run in this order. `<cluster>` is `dev-sae1-001`.
 
 1. **Landing zone** (VPC, NAT, Git connection). This writes
    `outputs/landing-zone.outputs.hcl`, which the cluster stack reads. It holds your
-   account's ids. On the very first run, set
-   `TG_BACKEND_BOOTSTRAP=true` so Terragrunt creates the S3 state bucket.
+   account's ids. `TG_BACKEND_BOOTSTRAP=true` is for the first run: Terragrunt
+   then creates the S3 state bucket.
    Only if Argo CD must read a private repository: finish the Git connection once in the AWS console
    (Developer Tools > Settings > Connections > the pending connection >
    "Update pending connection"), and make sure the `aws-connector-for-github`
    GitHub app can see this repository.
 
    ```bash
-   mise run lz:apply dev-sae1
+   TG_BACKEND_BOOTSTRAP=true mise run lz:apply dev-sae1
    ```
 
 2. **Cluster** (EKS, Argo CD capability, KVM node group and its add-ons).
+   Allow about 30 minutes: the control plane took 10 and Argo CD 7. Long runs
+   of `Still creating...` are normal. Do not interrupt it.
 
    ```bash
    mise run cluster:apply <cluster>
    ```
+
+   `cluster:plan` fails on `kvm-nodes` with `mock-cluster` until the cluster
+   exists. `cluster:apply` creates EKS first, so it is not affected.
 
 3. **Argo CD bootstrap**, once per cluster. Registers the cluster with Argo
    CD and applies the root app; Argo CD then syncs `argocd/apps`.
@@ -280,10 +330,26 @@ Run in this order. `<cluster>` is `dev-sae1-001`.
    ```
 
    Argo CD then syncs `rustfs`, `opensandbox` and `opensandbox-pools`, in
-   that order.
+   that order. Wait until all six applications are `Synced` and `Healthy`:
 
-5. **Template.** Serve the API on localhost, then build the golden image the
+   ```bash
+   aws eks update-kubeconfig --name eks-sandbox-dev-001 --region sa-east-1
+   ```
+
+   ```bash
+   mise x -- kubectl get applications -n argocd -w
+   ```
+
+5. **Check.** Expect one `m8i.8xlarge` node `Ready` and every pod `Running`
+   (the bucket Job is `Completed`).
+
+   ```bash
+   mise run opensandbox:status <cluster>
+   ```
+
+6. **Template.** Serve the API on localhost, then build the golden image the
    pool starts sandboxes from. The task prints the template's id.
+   Keep the first command running.
 
    ```bash
    mise run opensandbox:forward <cluster>
@@ -295,12 +361,6 @@ Run in this order. `<cluster>` is `dev-sae1-001`.
    mise run opensandbox:template <cluster>
    ```
 
-6. **Check.**
-
-   ```bash
-   mise run opensandbox:status <cluster>
-   ```
-
 ### Use sandboxes from the chat agent
 
 Keep the port-forwards running:
@@ -309,29 +369,42 @@ Keep the port-forwards running:
 mise run opensandbox:forward <cluster>
 ```
 
-Print the settings for `clients/chat-agent-app/.dev.vars`. The output
-contains the API key: do not commit it.
+Write the settings to `clients/chat-agent-app/.dev.vars`, with the id that
+`opensandbox:template` printed. The file holds the API key; Git ignores it.
 
 ```bash
-mise run opensandbox:env <cluster>
+mise run -q opensandbox:env <cluster> > clients/chat-agent-app/.dev.vars
 ```
-
-Start the app, then open <http://localhost:5173>:
 
 ```bash
-cd clients/chat-agent-app && npm install && npm run dev
+echo "OPEN_SANDBOX_TEMPLATES=python=<template id>" >> clients/chat-agent-app/.dev.vars
 ```
+
+Sign in to Cloudflare once, start the app, then open <http://localhost:5173>:
+
+```bash
+cd clients/chat-agent-app && mise x -- npm ci && mise x -- npx wrangler login
+```
+
+```bash
+mise x -- npm run dev
+```
+
+Try `Create a sandbox`, then `Run python3 --version in it`, then `Delete it`.
 
 The page has the chat on the left. On the right is a table of every
 sandbox; click a row for the pool, pod and node it runs on, and a shell in
 it. A port the agent exposes opens in the browser at
 `http://<sandbox id>-<port>.localhost:5173/`.
 
-Run every feature without the chat (create, exec, Docker, port, pause,
-resume, snapshot, restore), with timings:
+An automated test sends the same kind of chat messages and prints the time of
+each operation. It needs the app (`npm run dev`) and the port-forwards
+running. `basic` covers create, exec, pause, resume, snapshot and restore, and
+takes 10 minutes or more. Without `basic` it also tests Docker and ports,
+which needs a second template named `docker`.
 
 ```bash
-cd clients/chat-agent-app && npm run e2e
+cd clients/chat-agent-app && mise x -- npm run e2e basic
 ```
 
 ### Day-to-day
@@ -363,7 +436,7 @@ cd clients/chat-agent-app && npm run e2e
 
 ### Before production use
 
-- Narrow `public_access_cidrs` on the cluster from `0.0.0.0/0`.
+- Keep `public_access_cidrs` narrow. The default is `0.0.0.0/0`.
 - Give OpenSandbox's API and gateway an address with authentication in
   front; today they are reachable through `kubectl port-forward` only.
 - The chat agent's port proxy and shell have no authentication. They are
@@ -380,8 +453,15 @@ mise run cluster:destroy dev-sae1-001
 ```
 
 ```bash
-terragrunt stack run destroy --working-dir infra/landing-zone/deployments/dev-sae1
+mise x -- terragrunt stack run destroy --working-dir infra/landing-zone/deployments/dev-sae1
 ```
+
+Destroy needs the same `account_id` as the apply, so do not put the
+placeholders back first.
+
+Afterwards, look for what Terraform does not own: EBS volumes that RustFS
+left behind (100 Gi and 1 Gi), and the Identity Center instance. The S3 state
+bucket also stays. Delete it only if no other project keeps state in it.
 
 ## Leftovers
 
